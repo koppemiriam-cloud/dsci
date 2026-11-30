@@ -2,21 +2,23 @@ import ssl
 ssl._create_default_https_context = ssl._create_unverified_context
 import os
 from pathlib import Path
+import numpy as np
 import tensorflow as tf
 from tensorflow.keras import layers, models
 from tensorflow.keras.preprocessing import image_dataset_from_directory
+import matplotlib.pyplot as plt
+from sklearn.metrics import ConfusionMatrixDisplay, classification_report, precision_score, recall_score, f1_score
 
 # 1. Parameter definieren
 IMG_SIZE = (224, 224)
 BATCH_SIZE = 30
-DATA_DIR = Path(__file__).resolve().parent / 'Dataset'
+TRAIN_DIR = Path(__file__).resolve().parent / 'Dataset' / 'train'
+VAL_DIR = Path(__file__).resolve().parent / 'Dataset' / 'val'
+TEST_DIR = Path(__file__).resolve().parent / 'Dataset' / 'test'
 
 print("Lade Datensatz...")
 
-# 2. Trainings- und Validierungsdaten automatisch aus den Ordnern laden
-TRAIN_DIR = Path(__file__).resolve().parent / 'Dataset' / 'train'
-VAL_DIR = Path(__file__).resolve().parent / 'Dataset' / 'val'
-
+# 2. Trainings- und Validierungsdaten aus den Ordnern laden
 train_dataset = image_dataset_from_directory(
     TRAIN_DIR,
     image_size=IMG_SIZE,
@@ -51,12 +53,12 @@ base_model.trainable = False
 
 # 4. Netz aufbauen (Basis + Klassifikationsschicht für gut/schlecht)
 model = models.Sequential([
-    layers.Rescaling(1./127.5, offset=-1, input_shape=(224, 224, 3)), # Normalisierung auf [-1, 1]
+    layers.Rescaling(1./127.5, offset=-1, input_shape=(224, 224, 3)),  # Normalisierung auf [-1, 1]
     base_model,
     layers.GlobalAveragePooling2D(),
     layers.Dense(128, activation='relu'),
     layers.Dropout(0.2),
-    layers.Dense(len(class_names), activation='softmax') # Softmax für die Klassenwahrscheinlichkeiten
+    layers.Dense(len(class_names), activation='softmax')  # Softmax für die Klassenwahrscheinlichkeiten
 ])
 
 # 5. Modell kompilieren
@@ -69,7 +71,7 @@ model.compile(
 model.summary()
 
 # --- 6. Training starten ---
-EPOCHS = 40  # oder wie viele Epochen du nutzen möchtest
+EPOCHS = 40
 print("\n--- Training startet ---")
 history = model.fit(
     train_dataset,
@@ -82,10 +84,7 @@ model.save('pcb_quality_model_tf.keras')
 print("Modell erfolgreich als 'pcb_quality_model_tf.keras' gespeichert!")
 print("\n--- Training beendet! ---")
 
-
 # --- 8. Trainingskurven plotten und speichern ---
-import matplotlib.pyplot as plt
-
 plt.figure(figsize=(8, 6))
 plt.plot(history.history['accuracy'], label='Training Accuracy', linewidth=2)
 plt.plot(history.history['val_accuracy'], label='Validation Accuracy', linewidth=2, linestyle='--')
@@ -102,53 +101,69 @@ plt.savefig('Trainingskurven.png', dpi=300, bbox_inches='tight')
 print("Trainingskurven erfolgreich als 'Trainingskurven.png' gespeichert!")
 plt.show()
 
-
-# --- 9. Normalisierte Konfusionsmatrix erstellen und speichern ---
-import numpy as np
-from sklearn.metrics import ConfusionMatrixDisplay
-
-# Wahre Labels und Vorhersagen generieren
-y = np.asarray(list(val_dataset.unbatch().map(lambda bild, label: label)))
-yhat = model.predict(val_dataset)
-yhatnum = yhat.argmax(axis=1)
-
-# Plotten der normalisierten Konfusionsmatrix
-class_ids = np.arange(len(class_names))
-fig, ax = plt.subplots(figsize=(8, 8))
-
-ConfusionMatrixDisplay.from_predictions(
-    y, yhatnum,
-    labels=class_ids,
-    display_labels=class_names,
-    normalize='true',       # Prozentuale Normalisierung
-    cmap=plt.cm.Blues,
-    ax=ax,
-    values_format='.2f'     # Zeigt Werte von 0.00 bis 1.00
+# --- 9. Separate Konfusionsmatrizen für Trainings- und Test-/Validierungsdaten ---
+train_eval_dataset = image_dataset_from_directory(
+    TRAIN_DIR,
+    image_size=IMG_SIZE,
+    batch_size=BATCH_SIZE,
+    shuffle=False
 )
 
-plt.title("Normalized Confusion Matrix (PCB-Klassifikation)")
-plt.xticks(rotation=45)
-plt.yticks(rotation=0)
+if TEST_DIR.exists():
+    test_eval_dataset = image_dataset_from_directory(
+        TEST_DIR,
+        image_size=IMG_SIZE,
+        batch_size=BATCH_SIZE,
+        shuffle=False
+    )
+    test_label_name = "Testdaten"
+    test_file_suffix = "Testdaten"
+else:
+    test_eval_dataset = val_dataset
+    test_label_name = "Validierungs-/Testdaten"
+    test_file_suffix = "Val_Testdaten"
 
-plt.tight_layout()
-plt.savefig('Normalized_Konfusionsmatrix.png', dpi=300, bbox_inches='tight')
-print("Normalisierte Konfusionsmatrix erfolgreich als 'Normalized_Konfusionsmatrix.png' gespeichert!")
-plt.show()
+def plot_and_evaluate(dataset, split_title, file_suffix):
+    y_true = np.asarray(list(dataset.unbatch().map(lambda bild, label: label)))
+    y_pred_probs = model.predict(dataset, verbose=0)
+    y_pred = y_pred_probs.argmax(axis=1)
 
-from sklearn.metrics import classification_report, precision_score, recall_score, f1_score
+    class_ids = np.arange(len(class_names))
+    fig, ax = plt.subplots(figsize=(8, 8))
 
-# 1. Detaillierter Klassifikationsbericht als Text (gibt Precision, Recall & F1 für jede Klasse aus)
-print("\n--- Classification Report ---")
-report = classification_report(
-    y, yhatnum, labels=class_ids, target_names=class_names, zero_division=0
-)
-print(report)
+    ConfusionMatrixDisplay.from_predictions(
+        y_true,
+        y_pred,
+        labels=class_ids,
+        display_labels=class_names,
+        normalize='true',
+        cmap=plt.cm.Blues,
+        ax=ax,
+        values_format='.2f'
+    )
 
-# average='weighted' oder 'macro' sorgt dafür, dass bei mehreren Klassen gemittelt wird
-prec = precision_score(y, yhatnum, average='weighted', zero_division=0)
-rec = recall_score(y, yhatnum, average='weighted', zero_division=0)
-f1 = f1_score(y, yhatnum, average='weighted', zero_division=0)
+    plt.title(f"Normalisierte Konfusionsmatrix ({split_title})")
+    plt.xticks(rotation=45)
+    plt.yticks(rotation=0)
+    plt.tight_layout()
 
-print(f"Gesamt Precision: {prec:.4f}")
-print(f"Gesamt Recall:    {rec:.4f}")
-print(f"Gesamt F1-Score:  {f1:.4f}")
+    filename = f"Normalized_Konfusionsmatrix_{file_suffix}.png"
+    plt.savefig(filename, dpi=300, bbox_inches='tight')
+    print(f"\nKonfusionsmatrix für {split_title} gespeichert als '{filename}'")
+    plt.show()
+
+    print(f"\n--- Classification Report ({split_title}) ---")
+    print(classification_report(
+        y_true, y_pred, labels=class_ids, target_names=class_names, zero_division=0
+    ))
+
+    prec = precision_score(y_true, y_pred, average='weighted', zero_division=0)
+    rec = recall_score(y_true, y_pred, average='weighted', zero_division=0)
+    f1 = f1_score(y_true, y_pred, average='weighted', zero_division=0)
+    print(f"[{split_title}] Precision: {prec:.4f} | Recall: {rec:.4f} | F1-Score: {f1:.4f}")
+
+# 1. Konfusionsmatrix + Metriken für Trainingsdaten
+plot_and_evaluate(train_eval_dataset, "Trainingsdaten", "Trainingsdaten")
+
+# 2. Konfusionsmatrix + Metriken für Test-/Validierungsdaten
+plot_and_evaluate(test_eval_dataset, test_label_name, test_file_suffix)

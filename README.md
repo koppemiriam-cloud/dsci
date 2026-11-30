@@ -1,6 +1,19 @@
 # dsci
 Semesterarbeit Platinen
 
+Platinen erkennen
+==================
+Das Skript lokalisiert pro Foto eine grüne Platine auf hellem Hintergrund und
+speichert sie mit transparentem Hintergrund in Originalauflösung.
+
+**Eingabe:** `Platinen/*.png` (Ordner neben dem Skript)
+**Ausgabe:** `Ausschnitte/` mit pro Bild
+- `<name>_crop.png`
+- `<name>_freigestellt.png` (identischer Inhalt, RGBA)
+
+Die Bilder werden aus `Platinen/` gelesen, die Ausschnitte landen in `Ausschnitte/` mit:
+    python <skriptname>.py
+
 IC-Gehäuse erkennen
 ==================
 
@@ -39,3 +52,44 @@ Ein niedrigerer Wert kann zusätzliche Fehlalarme erzeugen. Kachelgrösse,
 Tests ohne Modelldownload:
 
     python -m unittest discover -s tests -v
+
+ Datenordner
+==================
+
+`train_model.py` erwartet folgende Struktur:
+
+```
+Dataset/
+├── train/
+│   ├── Bad_IC/
+│   ├── Bad_Platine/
+│   ├── Good_IC/
+│   └── Good_Platine/
+└── val/
+    ├── Bad_IC/
+    ├── Bad_Platine/
+    ├── Good_IC/
+    └── Good_Platine/
+```
+
+`train/` und `val/` müssen dieselben vier Klassen-Unterordner enthalten.
+
+### Datenaufteilung
+
+Bilder derselben Platine oder derselben Aufnahme-Serie sollten nicht gleichzeitig
+in `train/` und `val/` liegen. Sonst ist die Validierung nicht unabhängig und
+die Ergebnisse wirken besser, als sie tatsächlich sind.
+
+## Training starten
+
+```bash
+python train_model.py
+```
+
+## Ergebnisse
+
+Das Training erzeugt:
+
+- `pcb_quality_model_tf.keras` (trainiertes Modell)
+- `Trainingskurven.png`
+- `Normalized_Konfusionsmatrix.png`
